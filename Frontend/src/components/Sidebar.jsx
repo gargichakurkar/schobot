@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { getStudentName, isAuthenticated, logoutStudent } from "../data/profile";
+import { getStudentName, isDemoMode, isAuthenticated, logoutStudent } from "../data/profile";
 import Icon from "./Icon";
 
 const navigation = [
@@ -14,11 +14,13 @@ const navigation = [
 export default function Sidebar({ menuOpen, onNavigate, onOpenLogin }) {
   const [studentName, setStudentName] = useState(getStudentName);
   const [authed, setAuthed] = useState(isAuthenticated);
+  const [demoMode, setDemoMode] = useState(isDemoMode);
 
   useEffect(() => {
     const updateState = () => {
       setStudentName(getStudentName());
       setAuthed(isAuthenticated());
+      setDemoMode(isDemoMode());
     };
     window.addEventListener("schobot-profile-updated", updateState);
     window.addEventListener("schobot-auth-changed", updateState);
@@ -53,18 +55,18 @@ export default function Sidebar({ menuOpen, onNavigate, onOpenLogin }) {
         ))}
       </nav>
 
-      {authed ? (
+      {authed || demoMode ? (
         <div className="sidebar-student" aria-label="Signed-in student">
           <span className="student-avatar">{studentName ? studentName.slice(0, 1).toUpperCase() : "S"}</span>
           <span className="student-copy">
             <strong>{studentName || "Student"}</strong>
-            <small>Signed in</small>
+            <small>{demoMode && !authed ? "Demo mode" : "Signed in"}</small>
           </span>
           <button
             className="sidebar-logout-btn"
             type="button"
-            title="Sign out"
-            aria-label="Sign out"
+            title={demoMode && !authed ? "Exit demo mode" : "Sign out"}
+            aria-label={demoMode && !authed ? "Exit demo mode" : "Sign out"}
             onClick={() => {
               logoutStudent();
             }}

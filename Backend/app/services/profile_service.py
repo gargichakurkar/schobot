@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models.student_profile import StudentProfile
 from app.repositories.profile_repository import ProfileRepository
 from app.schemas.student_profile import StudentProfileCreate, StudentProfileUpdate
+from app.services.account_resolution import normalize_identifier
 
 
 class ProfileService:
@@ -15,8 +16,7 @@ class ProfileService:
     def create_profile(self, payload: StudentProfileCreate) -> StudentProfile:
         email = (payload.email or "").strip().casefold()
         if email:
-            existing = self.repo.get_by_email(email)
-            if existing:
+            if self.repo.email_is_used_by_another(email):
                 raise ValueError("An account with this email address already exists. Please sign in or reset your password.")
 
         data = payload.model_dump(exclude_none=True)
@@ -37,7 +37,9 @@ class ProfileService:
             raise ValueError("Student profile not found")
         updates = payload.model_dump(exclude_none=True)
         if "email" in updates:
-            updates["email"] = (updates["email"] or "").strip().casefold() or None
+            updates["email"] = normalize_identifier(updates["email"]) or None
+            if updates["email"] and self.repo.email_is_used_by_another(updates["email"], profile_id):
+                raise ValueError("An account with this email address is already used by another student.")
         updated_profile = self.repo.update(profile, updates)
 
         from app.services.matching_service import MatchingService

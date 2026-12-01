@@ -86,7 +86,7 @@ export default function EligibleScholarships() {
     }
 
     let cancelled = false;
-    getRecommendations(studentId)
+    getRecommendations(studentId, profile)
       .then((response) => {
         if (cancelled) return;
         if (!Array.isArray(response.recommendations)) {
@@ -129,13 +129,13 @@ export default function EligibleScholarships() {
     return () => {
       cancelled = true;
     };
-  }, [studentId, profileComplete]);
+  }, [studentId, profileComplete, profile]);
 
   const handleDebug = async () => {
     setIsDebugLoading(true);
     setDebugError("");
     try {
-      const response = await getRecommendations(studentId);
+      const response = await getRecommendations(studentId, profile);
       setDebugResponse(response);
       setIsDebugOpen(true);
       console.debug("Raw Schobot recommendations response:", response);

@@ -9,7 +9,6 @@ from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -23,6 +22,11 @@ from app.schemas.student_profile import (
     VerifyOTPSetPasswordRequest,
 )
 from app.services.email_service import EmailNotConfiguredError, get_email_service
+from app.services.account_resolution import (
+    list_student_accounts,
+    normalize_identifier,
+    resolve_student_account,
+)
 from app.services.profile_service import ProfileService
 from auth import create_access_token, get_current_student, hash_password, verify_password
 
@@ -37,27 +41,12 @@ _OTP_MAX_PER_WINDOW = 4
 _OTP_COOLDOWN = 15.0  # 15 seconds cooldown between successive clicks
 
 
-def _normalize_identifier(identifier: str) -> str:
-    """Canonicalize identifiers for both OTP endpoints.
-
-    The application supports email addresses and student IDs. Phone numbers are
-    not a stored identifier in the current schema, so they remain unsupported.
-    """
-    return (identifier or "").strip().casefold()
-
-
 def _find_student_by_identifier(db: Session, identifier: str) -> StudentProfile | None:
-    normalized = _normalize_identifier(identifier)
-    if not normalized:
-        return None
-    return db.query(StudentProfile).filter(
-        (func.lower(StudentProfile.id) == normalized)
-        | (func.lower(func.trim(StudentProfile.email)) == normalized)
-    ).first()
+    return resolve_student_account(db, identifier)
 
 
 def _mask_identifier(identifier: str) -> str:
-    normalized = _normalize_identifier(identifier)
+    normalized = normalize_identifier(identifier)
     if "@" in normalized:
         local, domain = normalized.split("@", 1)
         return f"{local[:2]}***@{domain}" if len(local) > 2 else f"{local[:1]}***@{domain}"
@@ -94,12 +83,10 @@ def create_profile(payload: StudentProfileCreate, db: Session = Depends(get_db))
 
 @router.post("/auth/token")
 def issue_student_token(payload: StudentLoginRequest, db: Session = Depends(get_db)) -> dict:
-    identifier = _normalize_identifier(payload.identifier or payload.email or payload.student_id or "")
+    identifier = normalize_identifier(payload.identifier or payload.email or payload.student_id or "")
     password = payload.password
 
-    student = db.query(StudentProfile).filter(
-        (func.lower(StudentProfile.id) == identifier) | (func.lower(func.trim(StudentProfile.email)) == identifier)
-    ).first()
+    student = resolve_student_account(db, identifier)
 
     # Generic credential rejection to prevent account enumeration
     if not student:
@@ -130,7 +117,7 @@ def issue_student_token(payload: StudentLoginRequest, db: Session = Depends(get_
 
 @router.post("/auth/request-otp")
 def request_otp(payload: RequestOTPRequest, request: Request, db: Session = Depends(get_db)) -> dict:
-    identifier = _normalize_identifier(payload.identifier)
+    identifier = normalize_identifier(payload.identifier)
     if not identifier:
         raise HTTPException(status_code=422, detail="Identifier is required.")
 
@@ -154,7 +141,7 @@ def request_otp(payload: RequestOTPRequest, request: Request, db: Session = Depe
             )
         history.append(now)
 
-    student = _find_student_by_identifier(db, identifier)
+    student = resolve_student_account(db, identifier, for_update=True)
 
     # Account-enumeration protection: return generic response without sending email
     if not student or not student.email:
@@ -164,6 +151,14 @@ def request_otp(payload: RequestOTPRequest, request: Request, db: Session = Depe
             "message": "If an account exists for this identifier, a verification code has been sent.",
             "masked_email": masked_email,
         }
+
+    # Existing duplicate-email rows may contain OTPs from earlier attempts.
+    # Clear those challenges so this request has exactly one valid owner.
+    for duplicate in list_student_accounts(db, identifier):
+        if duplicate.id != student.id:
+            duplicate.otp_hash = None
+            duplicate.otp_expires_at = None
+            duplicate.otp_attempts = 0
 
     # Database-level cooldown check against student.otp_expires_at
     now_utc = datetime.now(timezone.utc)
@@ -213,8 +208,13 @@ def request_otp(payload: RequestOTPRequest, request: Request, db: Session = Depe
 
 @router.post("/auth/verify-otp-set-password")
 def verify_otp_set_password(payload: VerifyOTPSetPasswordRequest, db: Session = Depends(get_db)) -> dict:
-    identifier = _normalize_identifier(payload.identifier)
-    student = _find_student_by_identifier(db, identifier)
+    identifier = normalize_identifier(payload.identifier)
+    student = resolve_student_account(
+        db,
+        identifier,
+        for_update=True,
+        prefer_pending_otp=True,
+    )
 
     if not student:
         _log_otp_failure(identifier, "account_not_found")
@@ -315,5 +315,6 @@ def update_profile(
     try:
         profile = service.update_profile(student_id, payload)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        status_code = 409 if "already used" in str(exc).lower() else 404
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     return profile

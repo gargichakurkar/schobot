@@ -76,6 +76,70 @@ def test_scan_extracts_candidates_and_marks_them_for_manual_review(isolated_clie
     assert data["missing_information"] == []
 
 
+def test_scan_extracts_bilingual_sentence_fields_and_normalises_income(isolated_client):
+    ocr_text = (
+        "This certificate is issued to Mr. Rohan Sanjay Patil. "
+        "प्रमाणपत्र क्रमांक / Certificate No. INC/2024/56789, "
+        "15/04/2024. Valid Up To: 14/04/2025. "
+        "जारी करणारा प्राधिकारी / issuing Authority: Tahsildar, Karad. "
+        "The annual family income of Rs. 2,40,000/- is certified."
+    )
+    app.dependency_overrides[get_document_service] = lambda: DocumentService(
+        ocr_service=StubOCRService(ocr_text)
+    )
+    try:
+        response = isolated_client.post(
+            "/api/documents/scan",
+            data={"certificate_type": CertificateType.INCOME.value},
+            files={"file": ("certificate.pdf", b"%PDF-1.7 sample", "application/pdf")},
+        )
+    finally:
+        app.dependency_overrides.pop(get_document_service, None)
+
+    fields = response.json()["fields"]
+    assert response.status_code == 200
+    assert fields["applicant_name"]["value"] == "Rohan Sanjay Patil"
+    assert fields["certificate_number"]["value"] == "INC/2024/56789"
+    assert fields["issue_date"]["value"] == "15/04/2024"
+    assert fields["issuing_authority"]["value"] == "Tahsildar, Karad"
+    assert fields["annual_income"]["value"] == "240000"
+    assert all(field["status"] == "needs_review" for field in fields.values())
+
+
+def test_scan_extracts_marathi_honorific_and_income_digits():
+    service = DocumentService(
+        ocr_service=StubOCRService(
+            "श्री. रोहन संजय पाटील यांचे वार्षिक कौटुंबिक उत्पन्न रु. २,४०,०००/- आहे."
+        )
+    )
+    result = service.scan_document(
+        certificate_type=CertificateType.INCOME,
+        filename="certificate.pdf",
+        content_type="application/pdf",
+        file_bytes=b"%PDF-1.7 sample",
+    )
+
+    assert result["fields"]["applicant_name"]["value"] == "रोहन संजय पाटील"
+    assert result["fields"]["annual_income"]["value"] == "240000"
+
+
+def test_scan_does_not_use_validity_date_as_issue_date():
+    service = DocumentService(
+        ocr_service=StubOCRService(
+            "Certificate No. INC/2024/56789 Valid Up To: 14/04/2025"
+        )
+    )
+    result = service.scan_document(
+        certificate_type=CertificateType.INCOME,
+        filename="certificate.pdf",
+        content_type="application/pdf",
+        file_bytes=b"%PDF-1.7 sample",
+    )
+
+    assert result["fields"]["issue_date"]["value"] is None
+    assert result["fields"]["issue_date"]["status"] == "not_detected"
+
+
 def test_scan_reports_unreadable_fields_without_claiming_they_are_required(isolated_client):
     app.dependency_overrides[get_document_service] = lambda: DocumentService(
         ocr_service=StubOCRService("")
@@ -94,6 +158,28 @@ def test_scan_reports_unreadable_fields_without_claiming_they_are_required(isola
     assert len(data["missing_information"]) == 4
     assert all(field["status"] == "not_detected" for field in data["fields"].values())
     assert data["requirement_check"]["status"] == "not_evaluated"
+
+
+def test_scan_diagnostic_log_contains_metadata_only(caplog):
+    service = DocumentService(ocr_service=StubOCRService(""))
+
+    with caplog.at_level("INFO", logger="app.services.document_service"):
+        service.scan_document(
+            certificate_type=CertificateType.INCOME,
+            filename="income.png",
+            content_type="image/png",
+            file_bytes=(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+            ),
+        )
+
+    messages = caplog.text
+    assert "filename=income.png" in messages
+    assert "mime_type=image/png" in messages
+    assert "byte_count=" in messages
+    assert "selected_text_empty=True" in messages
+    assert "text_preview" not in messages
 
 
 def test_scan_rejects_unsupported_categories_and_file_types(isolated_client):

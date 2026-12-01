@@ -8,6 +8,7 @@ import {
 } from "../apiClient";
 import ReminderPreferences from "./ReminderPreferences";
 import { translate } from "../i18n";
+import { isDemoMode } from "../data/profile";
 
 function formatDeadline(value) {
   if (!value) return "TBD";
@@ -229,6 +230,7 @@ export default function ScholarshipDetailModal({ recommendation, studentId, onCl
   const course = detail.eligible_course || "Not specified";
   const deadline = detail.deadline || recommendation.deadline;
   const documents = checklistData?.documents || [];
+  const demoMode = isDemoMode();
 
   return (
     <div
@@ -257,6 +259,11 @@ export default function ScholarshipDetailModal({ recommendation, studentId, onCl
         </header>
 
         {detailsError && <p className="modal-error" role="alert">{detailsError}</p>}
+        {demoMode && (
+          <p className="profile-auth-badge" role="status">
+            Demo Mode: eligibility is calculated from the public demo profile; changes are not saved.
+          </p>
+        )}
         {isLoadingDetails ? (
           <p role="status">Loading scholarship details...</p>
         ) : (
@@ -409,7 +416,7 @@ export default function ScholarshipDetailModal({ recommendation, studentId, onCl
           )}
         </section>
 
-        <ReminderPreferences studentId={studentId} scholarshipId={recommendation.scholarship_id} />
+        {!demoMode && <ReminderPreferences studentId={studentId} scholarshipId={recommendation.scholarship_id} />}
 
         {/* Dynamic Required Documents & Vault Matching Section */}
         <section className="document-checklist">
@@ -473,7 +480,7 @@ export default function ScholarshipDetailModal({ recommendation, studentId, onCl
                     {renderStatusBadge(document.status)}
 
                     {/* Inline Upload Option for Missing Documents */}
-                    {(document.status === "missing" || document.status === "rejected" || document.status === "expired") && (
+                    {!demoMode && (document.status === "missing" || document.status === "rejected" || document.status === "expired") && (
                       <div className="document-upload-action">
                         <label className="vault-upload-btn">
                           {uploadingDoc[document.document_name] ? "Uploading..." : "Upload to Vault"}
@@ -498,7 +505,7 @@ export default function ScholarshipDetailModal({ recommendation, studentId, onCl
                     <label className="document-note-field">
                       <span>Note (optional)</span>
                       <textarea
-                        disabled={Boolean(savingDocuments[document.document_name])}
+                        disabled={demoMode || Boolean(savingDocuments[document.document_name])}
                         onBlur={(event) => {
                           if (event.target.value !== (document.notes || "")) {
                             saveDocumentNote(document, event.target.value);

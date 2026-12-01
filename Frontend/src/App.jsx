@@ -12,7 +12,7 @@ import MyProfile from "./pages/MyProfile";
 import ScholarshipDetails from "./pages/ScholarshipDetails";
 import AIAssistant from "./pages/AIAssistant";
 import CertificateScanner from "./pages/CertificateScanner";
-import { getStudentName, isAuthenticated, logoutStudent } from "./data/profile";
+import { getStudentName, isDemoMode, isAuthenticated, logoutStudent } from "./data/profile";
 import Icon from "./components/Icon";
 import "./App.css";
 
@@ -36,11 +36,13 @@ function AppLayout() {
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [authed, setAuthed] = useState(isAuthenticated);
+  const [demoMode, setDemoMode] = useState(isDemoMode);
   const [studentName, setStudentName] = useState(getStudentName);
 
   useEffect(() => {
     const updateAuth = () => {
       setAuthed(isAuthenticated());
+      setDemoMode(isDemoMode());
       setStudentName(getStudentName());
     };
     const handleExpired = () => {
@@ -92,15 +94,15 @@ function AppLayout() {
           <span className="mobile-brand">Schobot</span>
 
           <div className="mobile-header-auth">
-            {authed ? (
+            {authed || demoMode ? (
               <button
                 type="button"
                 className="mobile-auth-btn mobile-logout-btn"
-                title="Sign out"
+                title={demoMode && !authed ? "Exit demo mode" : "Sign out"}
                 onClick={() => logoutStudent()}
               >
                 <Icon name="logout" size={16} />
-                <span>Sign Out</span>
+                <span>{demoMode && !authed ? "Exit Demo" : "Sign Out"}</span>
               </button>
             ) : (
               <button

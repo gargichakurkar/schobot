@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import logging
+import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from io import BytesIO
 from math import sqrt
@@ -13,15 +16,17 @@ try:
 except ImportError:  # pragma: no cover
     pytesseract = None
 
+logger = logging.getLogger(__name__)
+
 
 def resolve_tesseract_binary() -> str | None:
     """Resolve the Tesseract binary path from TESSERACT_CMD or system PATH.
 
     Validates that the target path exists and has executable permissions.
     """
-    custom_cmd = os.environ.get("TESSERACT_CMD")
+    custom_cmd = os.environ.get("TESSERACT_CMD", "").strip().strip('"')
     if custom_cmd:
-        if os.path.isfile(custom_cmd) and os.access(custom_cmd, os.X_OK):
+        if os.path.isfile(custom_cmd) and (os.name == "nt" or os.access(custom_cmd, os.X_OK)):
             return custom_cmd
         resolved = shutil.which(custom_cmd)
         if resolved and (os.name == "nt" or os.access(resolved, os.X_OK)):
@@ -30,6 +35,13 @@ def resolve_tesseract_binary() -> str | None:
     found = shutil.which("tesseract")
     if found:
         return found
+
+    # This is deliberately a Windows-only fallback. Linux deployments must
+    # resolve Tesseract from PATH or TESSERACT_CMD (the Dockerfile installs it).
+    if os.name == "nt":
+        windows_path = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        if os.path.isfile(windows_path):
+            return windows_path
     return None
 
 
@@ -94,23 +106,88 @@ class OCRService:
                 "Tesseract OCR library is not installed on the server."
             )
         binary = resolve_tesseract_binary()
+        available_languages = self._available_languages(binary)
+        logger.info(
+            "OCR execution binary=%s available_languages=%s configured_languages=%s",
+            binary or "unavailable",
+            ",".join(available_languages) or "unavailable",
+            self.languages,
+        )
         if binary and hasattr(pytesseract, "pytesseract") and hasattr(pytesseract.pytesseract, "tesseract_cmd"):
             pytesseract.pytesseract.tesseract_cmd = binary
 
         try:
-            return pytesseract.image_to_string(
+            text = pytesseract.image_to_string(
                 image,
                 lang=self.languages,
                 timeout=timeout_seconds,
             )
+            logger.info("OCR result text_length=%d", len(text))
+            return text
         except getattr(pytesseract, "TesseractNotFoundError", Exception) as error:
             raise OCRUnavailableError(
-                "Tesseract OCR is not installed on the server."
+                "Tesseract OCR is unavailable. Install Tesseract, set TESSERACT_CMD, "
+                "or ensure it is available on PATH."
             ) from error
         except getattr(pytesseract, "TesseractError", Exception) as error:
             raise OCRUnavailableError(
-                "Tesseract OCR or its configured language data is unavailable."
+                "Tesseract OCR or the configured eng+mar language data is unavailable. "
+                "Install both English and Marathi traineddata files."
             ) from error
+
+    @staticmethod
+    def _available_languages(binary: str | None) -> list[str]:
+        if not binary:
+            return []
+        try:
+            result = subprocess.run(
+                [binary, "--list-langs"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if result.returncode != 0:
+            return []
+        return sorted(
+            line.strip()
+            for line in result.stdout.splitlines()
+            if line.strip() and not line.lower().startswith("list of available")
+        )
+
+    @staticmethod
+    def _safe_preview(text: str, limit: int = 160) -> str:
+        preview = re.sub(r"\s+", " ", text).strip()
+        preview = re.sub(
+            r"(?i)(applicant(?:'s)?\s+name|certificate\s+(?:no|number|id)|date\s+of\s+issue|issuing\s+authority|annual\s+(?:family\s+)?income)\s*[:.\-]?\s*[^,;]+",
+            r"\1: [REDACTED]",
+            preview,
+        )
+        return preview[:limit] + ("…" if len(preview) > limit else "")
+
+    @staticmethod
+    def _ocr_quality_score(text: str) -> tuple[int, int, int]:
+        meaningful = len(re.findall(r"[\w\u0900-\u097f]", text, re.UNICODE))
+        lines = sum(bool(line.strip()) for line in text.splitlines())
+        return meaningful, lines, len(text.strip())
+
+    @staticmethod
+    def _preprocess_image(image: Any) -> Any:
+        from PIL import Image, ImageEnhance, ImageOps
+
+        image = ImageOps.exif_transpose(image)
+        grayscale = ImageOps.grayscale(image)
+        grayscale = ImageOps.autocontrast(grayscale)
+        width, height = grayscale.size
+        scale = 2 if max(width, height) < 2400 else 1
+        if scale > 1 and width * height * scale * scale <= MAX_IMAGE_PIXELS:
+            grayscale = grayscale.resize(
+                (width * scale, height * scale),
+                resample=Image.Resampling.LANCZOS,
+            )
+        return ImageEnhance.Contrast(grayscale).enhance(1.25)
 
     def _extract_image(self, file_bytes: bytes) -> OCRResult:
         try:
@@ -125,17 +202,40 @@ class OCRService:
                     raise InvalidDocumentError(
                         "Image dimensions exceed the supported 25-megapixel limit."
                     )
-                image = source_image.convert("RGB")
+                logger.info(
+                    "OCR image decoded dimensions=%sx%s format=%s",
+                    source_image.width,
+                    source_image.height,
+                    source_image.format or "unknown",
+                )
+                original = source_image.convert("RGB")
+                image = self._preprocess_image(original)
         except InvalidDocumentError:
             raise
         except (UnidentifiedImageError, OSError, getattr(Image, "DecompressionBombError", Exception)) as error:
             raise InvalidDocumentError("The uploaded image could not be decoded.") from error
 
+        logger.info("OCR preprocessed image dimensions=%sx%s", image.width, image.height)
         try:
-            text = self._image_to_text(image)
+            original_text = self._image_to_text(original)
+            preprocessed_text = self._image_to_text(image)
+            text = max(
+                (original_text, preprocessed_text),
+                key=self._ocr_quality_score,
+            )
+            logger.info(
+                "OCR image comparison original_length=%d preprocessed_length=%d selected_length=%d selected_text_empty=%s",
+                len(original_text),
+                len(preprocessed_text),
+                len(text),
+                not bool(text.strip()),
+            )
         finally:
+            original.close()
             image.close()
-        warning = () if text.strip() else ("No readable text was detected.",)
+        warning = () if text.strip() else (
+            "No readable text was detected. Try a sharper, well-lit image with the certificate text visible.",
+        )
         return OCRResult(text=text, method="ocr", pages_processed=1, warnings=warning)
 
     def _extract_pdf(self, file_bytes: bytes) -> OCRResult:
@@ -194,7 +294,7 @@ class OCRService:
                         )
                         bitmap = rendered_page.render(scale=scale)
                         try:
-                            rendered_image = bitmap.to_pil()
+                            rendered_image = self._preprocess_image(bitmap.to_pil())
                             try:
                                 page_text = self._image_to_text(
                                     rendered_image,

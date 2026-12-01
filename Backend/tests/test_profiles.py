@@ -107,6 +107,94 @@ def test_registration_duplicate_email_rejected(isolated_client):
     assert "already exists" in res2.json()["detail"].lower()
 
 
+def test_profile_update_duplicate_email_rejected(isolated_client):
+    client = isolated_client
+    first = client.post(
+        "/api/profiles",
+        json={
+            "full_name": "First Student",
+            "email": "update-duplicate@example.com",
+            "password": "ValidPassword123!",
+        },
+    )
+    second = client.post(
+        "/api/profiles",
+        json={
+            "full_name": "Second Student",
+            "email": "second@example.com",
+            "password": "ValidPassword123!",
+        },
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+
+    response = client.put(
+        f"/api/profiles/{second.json()['id']}",
+        json={"email": "UPDATE-DUPLICATE@example.com"},
+        headers={"Authorization": f"Bearer {second.json()['access_token']}"},
+    )
+    assert response.status_code == 409
+    assert "already used" in response.json()["detail"].lower()
+
+
+def test_duplicate_email_otp_and_password_login_use_one_canonical_account(isolated_client, monkeypatch):
+    from app.core.database import get_db
+    from app.models.student_profile import StudentProfile
+    from app.services.email_service import get_email_service
+
+    delivered = []
+    monkeypatch.setattr(get_email_service(), "send_otp_email", lambda to, otp: delivered.append(otp))
+    client = isolated_client
+    db = next(client.app.dependency_overrides[get_db]())
+    older_complete = StudentProfile(
+        full_name="Canonical Student",
+        email="duplicate-auth@example.com",
+        profile_completed=True,
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    newer_incomplete = StudentProfile(
+        full_name="Duplicate Student",
+        email="DUPLICATE-AUTH@example.com",
+        profile_completed=False,
+        created_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+    )
+    db.add_all([older_complete, newer_incomplete])
+    db.commit()
+
+    request = client.post(
+        "/api/auth/request-otp",
+        json={"identifier": " DUPLICATE-AUTH@EXAMPLE.COM "},
+    )
+    assert request.status_code == 200
+    assert len(delivered) == 1
+
+    verify = client.post(
+        "/api/auth/verify-otp-set-password",
+        json={
+            "identifier": "duplicate-auth@example.com",
+            "otp": delivered[0],
+            "new_password": "NewSecurePassword123!",
+        },
+    )
+    assert verify.status_code == 200
+    assert verify.json()["student_id"] == older_complete.id
+
+    login = client.post(
+        "/api/auth/token",
+        json={
+            "identifier": "DUPLICATE-AUTH@EXAMPLE.COM",
+            "password": "NewSecurePassword123!",
+        },
+    )
+    assert login.status_code == 200
+    assert login.json()["student_id"] == older_complete.id
+
+    db.refresh(older_complete)
+    db.refresh(newer_incomplete)
+    assert older_complete.password_hash is not None
+    assert newer_incomplete.password_hash is None
+
+
 def test_profile_creation_returns_jwt_access_token(isolated_client):
     """Creating a profile returns access_token for immediate authentication."""
     client = isolated_client

@@ -9,6 +9,7 @@ import {
 import {
   clearStudentId,
   getStudentId,
+  isDemoMode,
   isAuthenticated,
   loadStudentProfile,
   logoutStudent,
@@ -24,11 +25,13 @@ export default function MyProfile({ onOpenLogin }) {
   const [saveErrorDetail, setSaveErrorDetail] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [authed, setAuthed] = useState(isAuthenticated);
+  const [demoMode, setDemoMode] = useState(isDemoMode);
   const profileEdited = useRef(false);
 
   useEffect(() => {
     const handleAuthChange = () => {
       setAuthed(isAuthenticated());
+      setDemoMode(isDemoMode());
       const studentId = getStudentId();
       if (studentId) {
         getProfile(studentId)
@@ -84,6 +87,23 @@ export default function MyProfile({ onOpenLogin }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (isDemoMode()) {
+      setSaveMessage("");
+      setSaveError("");
+      setIsSaving(true);
+      try {
+        saveStudentProfile(profile);
+        await getRecommendations(getStudentId(), profile);
+        window.dispatchEvent(new Event("schobot-profile-updated"));
+        setSaveMessage("Your guest profile was saved and recommendations were refreshed.");
+      } catch (error) {
+        setSaveError("Your guest profile could not be refreshed right now.");
+        setSaveErrorDetail(error.message);
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
     setSaveMessage("");
     setSaveError("");
     setSaveErrorDetail("");
@@ -172,7 +192,15 @@ export default function MyProfile({ onOpenLogin }) {
       </div>
 
       <div className={`profile-auth-status ${authed ? "profile-auth-logged-in" : "profile-auth-logged-out"}`}>
-        {authed ? (
+        {demoMode ? (
+          <div className="profile-auth-content">
+            <span className="profile-auth-badge">Demo Mode</span>
+            <span>Editable guest profile for this browser session. No personal account or data is created.</span>
+            <button type="button" className="profile-auth-action-btn" onClick={() => logoutStudent()}>
+              Exit Demo
+            </button>
+          </div>
+        ) : authed ? (
           <div className="profile-auth-content">
             <span className="profile-auth-badge">Active Session</span>
             <span>

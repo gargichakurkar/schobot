@@ -192,6 +192,15 @@ class AIChatService:
             if scholarship_id in scholarships_by_id
         ]
 
+    def _retrieve_demo_scholarships(self) -> list[Scholarship]:
+        return (
+            self.db.query(Scholarship)
+            .filter(Scholarship.scholarship_name != "Untitled Scholarship")
+            .order_by(Scholarship.scholarship_name.asc())
+            .limit(MAX_RETRIEVAL_RESULTS)
+            .all()
+        )
+
     @classmethod
     def _is_eligibility_question(cls, question: str) -> bool:
         return bool(ELIGIBILITY_QUESTION.search(question))
@@ -245,6 +254,7 @@ class AIChatService:
         self,
         question: str,
         student_id: str | None = None,
+        student_profile=None,
         conversation_history: list[dict] | None = None,
     ) -> dict:
         question = question.strip()
@@ -259,7 +269,7 @@ class AIChatService:
             raise ValueError("Question cannot be empty")
 
         eligibility_question = self._is_eligibility_question(question)
-        student = None
+        student = student_profile
 
         if student_id:
             student = (
@@ -286,15 +296,15 @@ class AIChatService:
         if (
             not scholarships
             and student is not None
-            and student_id
             and (
                 self._is_broad_eligibility_question(question)
                 or self._is_documents_question(question)
             )
         ):
-            scholarships = self._retrieve_student_match_scholarships(
-                student_id,
-                question,
+            scholarships = (
+                self._retrieve_student_match_scholarships(student_id, question)
+                if student_id
+                else self._retrieve_demo_scholarships()
             )
 
         if not scholarships and conversation_history:

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { loginStudent, requestOTP, verifyOTPAndSetPassword } from "../apiClient";
+import { getDemoSession, loginStudent, requestOTP, verifyOTPAndSetPassword } from "../apiClient";
 import Icon from "./Icon";
+import { enableDemoMode } from "../data/profile";
 
 export default function LoginModal({ isOpen, onClose, onSuccess }) {
   const [mode, setMode] = useState("login"); // "login" | "activate_request" | "activate_verify"
@@ -121,6 +122,25 @@ export default function LoginModal({ isOpen, onClose, onSuccess }) {
     navigate("/profile");
   };
 
+  const handleGuestClick = async () => {
+    setIsLoading(true);
+    setError("");
+    try {
+      const response = await getDemoSession();
+      enableDemoMode(response.student);
+      setSuccessMessage("Demo mode enabled. Guest data is temporary and separate from student accounts.");
+      setTimeout(() => {
+        setIsLoading(false);
+        onSuccess?.({ demo_mode: true, student: response.student });
+        onClose();
+        navigate("/eligible");
+      }, 300);
+    } catch (err) {
+      setIsLoading(false);
+      setError(err.message || "Demo mode is temporarily unavailable.");
+    }
+  };
+
   return (
     <div className="login-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
       <div className="login-modal-backdrop" onClick={onClose} />
@@ -212,6 +232,14 @@ export default function LoginModal({ isOpen, onClose, onSuccess }) {
             </div>
 
             <div className="login-modal-footer">
+              <button
+                type="button"
+                className="link-button"
+                onClick={handleGuestClick}
+                disabled={isLoading}
+              >
+                Continue as Guest (Demo Mode)
+              </button>
               <p>
                 <button
                   type="button"

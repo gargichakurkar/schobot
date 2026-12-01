@@ -5,7 +5,7 @@ import {
   scanCertificateDocument,
   uploadStudentDocument,
 } from "../apiClient";
-import { getAuthToken, getStudentId, isAuthenticated } from "../data/profile";
+import { getAuthToken, getStudentId, isAuthenticated, isDemoMode, loadStudentProfile, saveStudentProfile } from "../data/profile";
 import "./CertificateScanner.css";
 
 const certificateTypes = [
@@ -36,6 +36,7 @@ const editableFields = [
   { name: "certificate_number", label: "Certificate number" },
   { name: "issue_date", label: "Issue date" },
   { name: "issuing_authority", label: "Issuing authority" },
+  { name: "annual_income", label: "Annual family income" },
 ];
 
 function formatBytes(bytes) {
@@ -47,7 +48,7 @@ function formatBytes(bytes) {
 }
 
 export default function CertificateScanner({ onOpenLogin }) {
-  const [activeTab, setActiveTab] = useState("vault"); // "vault" | "scanner"
+  const [activeTab, setActiveTab] = useState(() => (isDemoMode() ? "scanner" : "vault")); // "vault" | "scanner"
   const [authed, setAuthed] = useState(isAuthenticated);
   const studentId = getStudentId();
 
@@ -202,6 +203,22 @@ export default function CertificateScanner({ onOpenLogin }) {
     }));
   };
 
+  const applyToGuestProfile = () => {
+    if (!isDemoMode() || !result) return;
+    const current = loadStudentProfile();
+    const applicantName = result.fields.applicant_name?.value?.trim();
+    const income = result.fields.annual_income?.value?.replace(/[^0-9.]/g, "");
+    const next = {
+      ...current,
+      ...(applicantName ? { full_name: applicantName } : {}),
+      ...(income && Number.isFinite(Number(income)) ? { annual_family_income: income } : {}),
+      has_income_certificate: Boolean(income) || current.has_income_certificate,
+    };
+    saveStudentProfile(next);
+    window.dispatchEvent(new Event("schobot-profile-updated"));
+    setVaultSaveMessage("Guest profile updated from the reviewed OCR values. Recommendations will refresh automatically.");
+  };
+
   return (
     <main className="content-page certificate-scanner">
       <div className="page-heading">
@@ -210,6 +227,11 @@ export default function CertificateScanner({ onOpenLogin }) {
         <p className="page-subtitle">
           Securely store and reuse your certificates across all scholarships, or extract information using OCR.
         </p>
+        {isDemoMode() && (
+          <p className="profile-auth-badge" role="status">
+            Demo Mode: certificate scans use temporary storage and are never saved to a student account.
+          </p>
+        )}
       </div>
 
       {/* Tabs navigation */}
@@ -515,6 +537,12 @@ export default function CertificateScanner({ onOpenLogin }) {
                 >
                   Mark manual review complete
                 </button>
+
+                {isDemoMode() && (
+                  <button className="scanner-submit" onClick={applyToGuestProfile} type="button">
+                    Apply reviewed values to guest profile
+                  </button>
+                )}
 
                 <button
                   className="scanner-submit vault-save-btn"

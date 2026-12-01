@@ -65,8 +65,11 @@ export const categoriesProfile = [
 ];
 
 const storageKey = "schobot-student-profile";
+const demoStorageKey = "schobot-demo-student-profile";
+const demoModeKey = "schobot-demo-mode";
 const studentIdKey = "schobot_student_id";
 const tokenKey = "schobot_access_token";
+export const DEMO_STUDENT_ID = "demo-student";
 
 export function getAuthToken() {
   if (typeof window === "undefined") return null;
@@ -91,9 +94,30 @@ export function isAuthenticated() {
   return Boolean(getAuthToken() && getStudentId());
 }
 
+export function isDemoMode() {
+  if (typeof window === "undefined") return false;
+  return window.sessionStorage.getItem(demoModeKey) === "true";
+}
+
+export function enableDemoMode(profile) {
+  if (typeof window === "undefined") return;
+  clearAuthToken();
+  window.sessionStorage.setItem(demoModeKey, "true");
+  window.sessionStorage.setItem(demoStorageKey, JSON.stringify(normalizeStudentProfile(profile)));
+  window.dispatchEvent(new Event("schobot-auth-changed"));
+  window.dispatchEvent(new Event("schobot-profile-updated"));
+}
+
+export function clearDemoMode() {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.removeItem(demoModeKey);
+  window.sessionStorage.removeItem(demoStorageKey);
+}
+
 export function logoutStudent() {
   clearAuthToken();
   clearStudentId();
+  clearDemoMode();
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(storageKey);
     window.dispatchEvent(new Event("schobot-auth-changed"));
@@ -168,7 +192,8 @@ export function isStudentProfileComplete(profile) {
 }
 
 export function getStudentName() {
-  const saved = window.localStorage.getItem(storageKey);
+  const storage = isDemoMode() ? window.sessionStorage : window.localStorage;
+  const saved = storage.getItem(isDemoMode() ? demoStorageKey : storageKey);
   if (!saved) return null;
 
   try {
@@ -182,7 +207,8 @@ export function getStudentName() {
 }
 
 export function loadStudentProfile() {
-  const saved = window.localStorage.getItem(storageKey);
+  const storage = isDemoMode() ? window.sessionStorage : window.localStorage;
+  const saved = storage.getItem(isDemoMode() ? demoStorageKey : storageKey);
   if (!saved) return { ...initialProfile };
 
   try {
@@ -194,10 +220,15 @@ export function loadStudentProfile() {
 }
 
 export function saveStudentProfile(profile) {
-  window.localStorage.setItem(storageKey, JSON.stringify(normalizeStudentProfile(profile)));
+  const storage = isDemoMode() ? window.sessionStorage : window.localStorage;
+  storage.setItem(
+    isDemoMode() ? demoStorageKey : storageKey,
+    JSON.stringify(normalizeStudentProfile(profile)),
+  );
 }
 
 export function getStudentId() {
+  if (isDemoMode()) return DEMO_STUDENT_ID;
   return window.localStorage.getItem(studentIdKey);
 }
 

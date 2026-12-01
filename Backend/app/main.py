@@ -30,6 +30,7 @@ from app.routers.simulate import router as simulate_router
 from app.routers.counselor import router as counselor_router
 from app.routers.scholarships import router as scholarships_router
 from app.routers.chat import router as chat_router
+from app.routers.demo import router as demo_router
 
 
 @asynccontextmanager
@@ -65,6 +66,7 @@ app.include_router(reminders_router)
 app.include_router(counselor_router)
 app.include_router(documents_router)
 app.include_router(chat_router)
+app.include_router(demo_router)
 
 
 @app.get("/")

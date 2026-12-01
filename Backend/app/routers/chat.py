@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.ai_chat_service import AIChatService
+from app.services.demo_service import get_demo_student
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,10 @@ def chat_with_assistant(
         ]
         result = service.answer(
             question=payload.message,
-            student_id=payload.student_id,
+            student_id=None if payload.demo_mode else payload.student_id,
+            student_profile=(
+                get_demo_student(payload.demo_profile or {}) if payload.demo_mode else None
+            ),
             conversation_history=history_dicts,
         )
         return ChatResponse(**result)

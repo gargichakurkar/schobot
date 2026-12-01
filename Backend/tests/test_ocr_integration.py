@@ -6,6 +6,7 @@ import subprocess
 from types import SimpleNamespace
 from PIL import Image, ImageDraw
 import pytest
+import pytesseract
 
 from app.core.database import get_db
 from app.main import app
@@ -44,6 +45,7 @@ def test_health_missing_tesseract(isolated_client, monkeypatch):
     """When Tesseract binary is not on PATH and no TESSERACT_CMD, OCR is reported unavailable and health degraded."""
     monkeypatch.delenv("TESSERACT_CMD", raising=False)
     monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    monkeypatch.setattr("app.routers.health.resolve_tesseract_binary", lambda: None)
 
     response = isolated_client.get("/api/health")
     assert response.status_code == 200
@@ -59,6 +61,7 @@ def test_health_invalid_executable_path(isolated_client, monkeypatch, tmp_path):
     invalid_path = str(tmp_path / "nonexistent_tesseract.exe")
     monkeypatch.setenv("TESSERACT_CMD", invalid_path)
     monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    monkeypatch.setattr("app.routers.health.resolve_tesseract_binary", lambda: None)
 
     response = isolated_client.get("/api/health")
     assert response.status_code == 200
@@ -138,7 +141,7 @@ def test_ocr_service_execution_or_graceful_unavailable():
     """Verify that OCR extracts text when Tesseract is present, or raises OCRUnavailableError."""
     service = OCRService()
     image_bytes = create_test_image("Income Certificate 2026")
-    has_tesseract = bool(shutil.which("tesseract"))
+    has_tesseract = bool(resolve_tesseract_binary())
 
     if has_tesseract:
         result = service.extract_text(image_bytes, "image/png")
@@ -168,6 +171,66 @@ def test_resolve_tesseract_binary_invalid_env_falls_back(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/bin/tesseract" if cmd == "tesseract" else None)
 
     assert resolve_tesseract_binary() == "/usr/bin/tesseract"
+
+
+def test_ocr_passes_bilingual_language_configuration(monkeypatch):
+    captured = {}
+    monkeypatch.setattr("app.services.ocr_service.resolve_tesseract_binary", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr(
+        "app.services.ocr_service.pytesseract.image_to_string",
+        lambda image, **kwargs: captured.update(kwargs) or "English Marathi",
+    )
+
+    result = OCRService().extract_text(create_test_image("Certificate"), "image/png")
+
+    assert result.text == "English Marathi"
+    assert captured["lang"] == "eng+mar"
+
+
+def test_ocr_diagnostic_logs_are_privacy_safe(monkeypatch, caplog):
+    monkeypatch.setattr("app.services.ocr_service.resolve_tesseract_binary", lambda: "tesseract-test")
+    monkeypatch.setattr(
+        OCRService,
+        "_available_languages",
+        staticmethod(lambda binary: ["eng", "mar"]),
+    )
+    monkeypatch.setattr(
+        "app.services.ocr_service.pytesseract.image_to_string",
+        lambda image, **kwargs: "",
+    )
+
+    with caplog.at_level("INFO", logger="app.services.ocr_service"):
+        OCRService().extract_text(create_test_image("Private Applicant Name"), "image/png")
+
+    messages = caplog.text
+    assert "binary=tesseract-test" in messages
+    assert "available_languages=eng,mar" in messages
+    assert "configured_languages=eng+mar" in messages
+    assert "original_length=0" in messages
+    assert "preprocessed_length=0" in messages
+    assert "selected_length=0" in messages
+    assert "selected_text_empty=True" in messages
+    assert "Private Applicant Name" not in messages
+    assert "text_preview" not in messages
+
+
+def test_real_tesseract_diagnostic_compares_original_and_preprocessed_images():
+    """Diagnostic regression test: direct Tesseract output must be observable on both image variants."""
+    binary = resolve_tesseract_binary()
+    if not binary:
+        pytest.skip("Tesseract is not installed in this test environment")
+    pytesseract.pytesseract.tesseract_cmd = binary
+
+    image = Image.new("RGB", (1600, 500), color="white")
+    draw = ImageDraw.Draw(image)
+    draw.text((80, 80), "Applicant Name: Sample Student", fill="black")
+    draw.text((80, 180), "Certificate Number: MH-1234", fill="black")
+    original_text = pytesseract.image_to_string(image, lang="eng+mar")
+    preprocessed = OCRService()._preprocess_image(image)
+    preprocessed_text = pytesseract.image_to_string(preprocessed, lang="eng+mar")
+
+    assert max(len(original_text.strip()), len(preprocessed_text.strip())) > 0
+    assert "Applicant" in original_text or "Applicant" in preprocessed_text
 
 
 def test_pdf_ocr_total_time_budget_enforced_before_ocr(monkeypatch):

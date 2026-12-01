@@ -1,6 +1,8 @@
 import {
   clearAuthToken,
   getAuthToken,
+  isDemoMode,
+  loadStudentProfile,
   normalizeCategory,
   normalizeEducationLevel,
   profileFromBackend,
@@ -234,6 +236,10 @@ export async function getAuthStatus() {
   return await request("/api/auth/status");
 }
 
+export async function getDemoSession() {
+  return await request("/api/demo/session");
+}
+
 export async function fetchAuthToken(studentId) {
   if (!studentId) return null;
   const data = await request("/api/auth/token", {
@@ -286,6 +292,9 @@ export async function submitProfileAndGetRecommendations(profile) {
 }
 
 export function getProfile(studentId) {
+  if (isDemoMode()) {
+    return Promise.resolve(loadStudentProfile());
+  }
   return request(`/api/profiles/${encodeURIComponent(studentId)}`);
 }
 
@@ -304,7 +313,7 @@ export function scanCertificateDocument(certificateType, file, studentId = null,
     formData.append("save_to_vault", "true");
   }
   return request(
-    "/api/documents/scan",
+    isDemoMode() && !saveToVault ? "/api/demo/documents/scan" : "/api/documents/scan",
     {
       method: "POST",
       body: formData,
@@ -358,7 +367,13 @@ export function updateProfile(studentId, profile) {
   });
 }
 
-export function getRecommendations(studentId) {
+export function getRecommendations(studentId, profile = null) {
+  if (isDemoMode()) {
+    return request("/api/demo/recommendations", {
+      method: "POST",
+      body: JSON.stringify(profile || loadStudentProfile()),
+    });
+  }
   return request(`/api/recommendations/${encodeURIComponent(studentId)}`);
 }
 
@@ -373,12 +388,18 @@ export function updateScholarshipProgress(studentId, scholarshipId, progress) {
 }
 
 export function getScholarshipDocuments(studentId, scholarshipId) {
+  if (isDemoMode()) {
+    return request(`/api/demo/scholarships/${encodeURIComponent(scholarshipId)}/documents`);
+  }
   return request(
     `/api/recommendations/${encodeURIComponent(studentId)}/scholarship/${encodeURIComponent(scholarshipId)}/documents`,
   );
 }
 
 export function updateScholarshipDocument(studentId, scholarshipId, documentName, document) {
+  if (isDemoMode()) {
+    return Promise.reject(new Error("Guest mode is read-only. Upload documents from the temporary OCR scanner instead."));
+  }
   return request(
     `/api/recommendations/${encodeURIComponent(studentId)}/scholarship/${encodeURIComponent(scholarshipId)}/documents/${encodeURIComponent(documentName)}`,
     {
@@ -393,6 +414,12 @@ export function getScholarship(scholarshipId) {
 }
 
 export function getScholarshipEligibility(scholarshipId, studentId) {
+  if (isDemoMode()) {
+    return request(`/api/demo/scholarships/${encodeURIComponent(scholarshipId)}/eligibility`, {
+      method: "POST",
+      body: JSON.stringify(loadStudentProfile()),
+    });
+  }
   return request(
     `/api/scholarships/${encodeURIComponent(scholarshipId)}/eligibility/${encodeURIComponent(studentId)}`,
   );
@@ -408,12 +435,16 @@ export function getScholarships(filters = {}) {
 }
 
 export function getReminderPreferences(studentId, scholarshipId) {
+  if (isDemoMode()) return Promise.resolve({ preferences: [] });
   const query = new URLSearchParams({ student_id: studentId });
   if (scholarshipId) query.set("scholarship_id", scholarshipId);
   return request(`/api/reminders/preferences?${query.toString()}`);
 }
 
 export function updateReminderPreferences({ studentId, scholarshipId, channel, enabled }) {
+  if (isDemoMode()) {
+    return Promise.reject(new Error("Reminders are available after signing in to a student account."));
+  }
   return request("/api/reminders/preferences", {
     method: "POST",
     body: JSON.stringify({
@@ -430,7 +461,9 @@ export function sendChatMessage({ message, studentId, conversationHistory = [] }
     method: "POST",
     body: JSON.stringify({
       message,
-      student_id: studentId || null,
+      student_id: isDemoMode() ? null : (studentId || null),
+      demo_mode: isDemoMode(),
+      demo_profile: isDemoMode() ? loadStudentProfile() : null,
       conversation_history: conversationHistory,
     }),
   });
