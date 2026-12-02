@@ -35,9 +35,15 @@ const editableFields = [
   { name: "applicant_name", label: "Applicant name" },
   { name: "certificate_number", label: "Certificate number" },
   { name: "issue_date", label: "Issue date" },
+  { name: "valid_up_to_date", label: "Valid up to date" },
   { name: "issuing_authority", label: "Issuing authority" },
   { name: "annual_income", label: "Annual family income" },
 ];
+
+function formatIncome(value) {
+  const digits = String(value || "").replace(/[^0-9]/g, "");
+  return digits ? `₹${Number(digits).toLocaleString("en-IN")}` : "Not detected";
+}
 
 function formatBytes(bytes) {
   if (!bytes) return "0 B";
@@ -466,10 +472,15 @@ export default function CertificateScanner({ onOpenLogin }) {
               <div className="scanner-fields">
                 {editableFields.map(({ name, label }) => (
                   <label className="scanner-field" key={name}>
-                    <span>{label}{result.fields[name]?.status === "not_detected" ? " — not detected" : ""}</span>
+                    <span>{label}</span>
+                    <strong className={result.fields[name]?.status === "not_detected" ? "scanner-field-missing" : "scanner-field-value"}>
+                      {name === "annual_income"
+                        ? formatIncome(result.fields[name]?.value)
+                        : (result.fields[name]?.value || "Not detected")}
+                    </strong>
                     <input
                       onChange={(event) => updateField(name, event.target.value)}
-                      placeholder="Review or enter a value"
+                      placeholder="Review or enter a value (or leave as Not detected)"
                       value={result.fields[name]?.value || ""}
                     />
                     {result.fields[name]?.evidence && (
@@ -483,8 +494,8 @@ export default function CertificateScanner({ onOpenLogin }) {
                 <div className="scanner-notice" role="status">
                   <h3>Possible inconsistencies</h3>
                   <ul>
-                    {result.possible_inconsistencies.map((issue) => (
-                      <li key={issue.field}>{issue.message}</li>
+                    {result.possible_inconsistencies.map((issue, index) => (
+                      <li key={`${issue.field}-${index}`}>{issue.message}</li>
                     ))}
                   </ul>
                 </div>
@@ -494,7 +505,7 @@ export default function CertificateScanner({ onOpenLogin }) {
                 <div className="scanner-notice">
                   <h3>Unreadable or incomplete text</h3>
                   <ul>
-                    {result.extraction.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                    {[...new Set(result.extraction.warnings)].map((warning) => <li key={warning}>{warning}</li>)}
                   </ul>
                 </div>
               )}

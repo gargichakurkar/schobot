@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getDemoSession, loginStudent, requestOTP, verifyOTPAndSetPassword } from "../apiClient";
+import { loginStudent, requestOTP, verifyOTPAndSetPassword } from "../apiClient";
 import Icon from "./Icon";
 import { enableDemoMode } from "../data/profile";
 
@@ -126,12 +126,11 @@ export default function LoginModal({ isOpen, onClose, onSuccess }) {
     setIsLoading(true);
     setError("");
     try {
-      const response = await getDemoSession();
-      enableDemoMode(response.student);
+      enableDemoMode();
       setSuccessMessage("Demo mode enabled. Guest data is temporary and separate from student accounts.");
       setTimeout(() => {
         setIsLoading(false);
-        onSuccess?.({ demo_mode: true, student: response.student });
+        onSuccess?.({ demo_mode: true });
         onClose();
         navigate("/eligible");
       }, 300);

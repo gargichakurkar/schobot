@@ -39,6 +39,21 @@ def get_demo_student(profile: Mapping | None = None) -> SimpleNamespace:
         "profile_completed": True,
     }
     if isinstance(profile, Mapping):
+        # A supplied guest profile is authoritative. Do not fill omitted
+        # student facts with the legacy demo defaults, especially for chat.
+        for key in (
+            "education_level", "course", "study_year", "college_name",
+            "domicile_state", "study_state", "category", "gender",
+            "academic_score", "score_type", "annual_family_income",
+            "disability_percentage", "has_valid_disability_certificate",
+            "has_udid", "is_orphan", "parent_death_due_to_covid",
+            "parent_martyred_armed_forces", "is_dependent_of_rpf_rpsf",
+            "parent_service_category", "previous_year_passed",
+            "receives_other_scholarship", "has_disability_certificate",
+            "has_income_certificate",
+        ):
+            defaults[key] = None
+        defaults["full_name"] = profile.get("full_name") or "Guest Student"
         aliases = {"state": "domicile_state"}
         for key, value in profile.items():
             target = aliases.get(key, key)

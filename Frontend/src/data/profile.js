@@ -67,6 +67,7 @@ export const categoriesProfile = [
 const storageKey = "schobot-student-profile";
 const demoStorageKey = "schobot-demo-student-profile";
 const demoModeKey = "schobot-demo-mode";
+const guestIdKey = "schobot-guest-id";
 const studentIdKey = "schobot_student_id";
 const tokenKey = "schobot_access_token";
 export const DEMO_STUDENT_ID = "demo-student";
@@ -96,14 +97,31 @@ export function isAuthenticated() {
 
 export function isDemoMode() {
   if (typeof window === "undefined") return false;
-  return window.sessionStorage.getItem(demoModeKey) === "true";
+  // Anonymous browsing is the default. Registered sessions remain selected by
+  // their access token and never use guest endpoints.
+  return window.sessionStorage.getItem(demoModeKey) === "true" || !getAuthToken();
 }
 
-export function enableDemoMode(profile) {
+function getGuestId() {
+  if (typeof window === "undefined") return "guest";
+  let guestId = window.sessionStorage.getItem(guestIdKey);
+  if (!guestId) {
+    guestId = typeof crypto !== "undefined" && crypto.randomUUID
+      ? `guest-${crypto.randomUUID()}`
+      : `guest-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    window.sessionStorage.setItem(guestIdKey, guestId);
+  }
+  return guestId;
+}
+
+export function enableDemoMode(profile = initialProfile) {
   if (typeof window === "undefined") return;
   clearAuthToken();
   window.sessionStorage.setItem(demoModeKey, "true");
-  window.sessionStorage.setItem(demoStorageKey, JSON.stringify(normalizeStudentProfile(profile)));
+  window.sessionStorage.setItem(
+    demoStorageKey,
+    JSON.stringify({ ...normalizeStudentProfile(profile), id: getGuestId() }),
+  );
   window.dispatchEvent(new Event("schobot-auth-changed"));
   window.dispatchEvent(new Event("schobot-profile-updated"));
 }
@@ -112,6 +130,7 @@ export function clearDemoMode() {
   if (typeof window === "undefined") return;
   window.sessionStorage.removeItem(demoModeKey);
   window.sessionStorage.removeItem(demoStorageKey);
+  window.sessionStorage.removeItem(guestIdKey);
 }
 
 export function logoutStudent() {
@@ -209,10 +228,11 @@ export function getStudentName() {
 export function loadStudentProfile() {
   const storage = isDemoMode() ? window.sessionStorage : window.localStorage;
   const saved = storage.getItem(isDemoMode() ? demoStorageKey : storageKey);
-  if (!saved) return { ...initialProfile };
+  if (!saved) return isDemoMode() ? { ...initialProfile, id: getGuestId() } : { ...initialProfile };
 
   try {
-    return normalizeStudentProfile({ ...initialProfile, ...JSON.parse(saved) });
+    const profile = normalizeStudentProfile({ ...initialProfile, ...JSON.parse(saved) });
+    return isDemoMode() ? { ...profile, id: profile.id || getGuestId() } : profile;
   } catch (error) {
     console.error("Could not read the saved Schobot profile.", error);
     return { ...initialProfile };
@@ -221,14 +241,16 @@ export function loadStudentProfile() {
 
 export function saveStudentProfile(profile) {
   const storage = isDemoMode() ? window.sessionStorage : window.localStorage;
+  const normalized = normalizeStudentProfile(profile);
+  if (isDemoMode()) normalized.id = normalized.id || getGuestId();
   storage.setItem(
     isDemoMode() ? demoStorageKey : storageKey,
-    JSON.stringify(normalizeStudentProfile(profile)),
+    JSON.stringify(normalized),
   );
 }
 
 export function getStudentId() {
-  if (isDemoMode()) return DEMO_STUDENT_ID;
+  if (isDemoMode()) return getGuestId();
   return window.localStorage.getItem(studentIdKey);
 }
 

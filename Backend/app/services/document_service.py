@@ -35,6 +35,11 @@ _VALIDITY_LABEL_RE = re.compile(
     r"(?:valid\s*(?:up\s*to|until|till)|expiry\s*date|वैधता|वैध\s+दिनांक)",
     re.IGNORECASE,
 )
+_VALIDITY_LABEL_DATE_RE = re.compile(
+    rf"(?:valid\s*(?:up\s*to|until|till)|validity\s*(?:date|up\s*to)?|expiry\s*date|"
+    rf"वैधता(?:\s+(?:दिनांक|तारीख))?|वैध\s+(?:दिनांक|तारीख))\s*[:.\-/]?\s*({_DATE_TOKEN})",
+    re.IGNORECASE,
+)
 _INCOME_RE = re.compile(
     r"(?:annual\s+(?:family\s+)?income|family\s+income|income|"
     r"वार्षिक\s+कौटुंबिक\s+उत्पन्न|कौटुंबिक\s+उत्पन्न|उत्पन्न)"
@@ -58,6 +63,35 @@ def _normalise_income(value: str) -> str:
 
 def _clean_candidate(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip(" \t:;,.-/")
+
+
+def _deduplicate_candidates(field_name: str, candidates: list[str], text: str) -> list[str]:
+    """Remove repeated OCR representations before deciding there is a conflict."""
+    unique: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        candidate = _clean_candidate(candidate)
+        if not candidate:
+            continue
+        if field_name == "annual_income":
+            key = _normalise_income(candidate)
+        elif field_name in {"issue_date", "valid_up_to_date"}:
+            key = _normalise_digits(candidate).replace("-", "/")
+        else:
+            key = re.sub(r"[^\w]+", "", candidate, flags=re.UNICODE).casefold()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+
+    # Bilingual certificates often contain a Devanagari value followed by its
+    # English transliteration. The English candidate is the reviewable
+    # canonical value; do not call the language pair a conflict.
+    if field_name in {"applicant_name", "issuing_authority"} and "/" in text:
+        latin = [value for value in unique if re.search(r"[A-Za-z]", value)]
+        devanagari = [value for value in unique if re.search(r"[\u0900-\u097F]", value)]
+        if latin and devanagari:
+            return latin
+    return unique
 
 
 def _field_candidates(field_name: str, text: str) -> list[str]:
@@ -104,12 +138,18 @@ def _field_candidates(field_name: str, text: str) -> list[str]:
                 values.append(value)
         return values[:1]
 
+    if field_name == "valid_up_to_date":
+        return [
+            _normalise_digits(match.group(1))
+            for match in _VALIDITY_LABEL_DATE_RE.finditer(text)
+        ]
+
     if field_name == "issuing_authority":
         pattern = re.compile(
             r"(?:issuing\s+authority|issued\s+by|जारी\s+करणारा\s+प्राधिकारी|"
             r"जारी\s+करणारे\s+प्राधिकरण)\s*(?:/\s*)?[:.\-]?\s*"
             r"(?:issuing\s+authority\s*)?[:.\-]?\s*"
-            r"(.{2,120}?)(?=\s*(?:[.;]|\n|certificate|प्रमाणपत्र|date|valid|annual|income|"
+            r"(.{2,120}?)(?=\s*(?:[.;/]|\n|certificate|प्रमाणपत्र|date|valid|annual|income|"
             r"वार्षिक|उत्पन्न|$))",
             re.IGNORECASE | re.DOTALL,
         )
@@ -206,18 +246,22 @@ class DocumentService:
             "applicant_name",
             "certificate_number",
             "issue_date",
+            "valid_up_to_date",
             "issuing_authority",
             "annual_income",
         ):
-            matches = _field_candidates(field_name, extracted.text)
+            matches = _deduplicate_candidates(
+                field_name,
+                _field_candidates(field_name, extracted.text),
+                extracted.text,
+            )
             if not matches:
                 fields[field_name] = {
                     "value": None,
                     "status": "not_detected",
                     "evidence": None,
                 }
-                if field_name != "annual_income":
-                    missing_information.append(field_name)
+                missing_information.append(field_name)
                 continue
 
             evidence_value = matches[0]
@@ -253,7 +297,7 @@ class DocumentService:
             "extraction": {
                 "method": extracted.method,
                 "pages_processed": extracted.pages_processed,
-                "warnings": list(extracted.warnings),
+                "warnings": list(dict.fromkeys(extracted.warnings)),
             },
             "requirement_check": {
                 "status": "not_evaluated",

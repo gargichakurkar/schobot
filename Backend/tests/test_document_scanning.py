@@ -73,7 +73,7 @@ def test_scan_extracts_candidates_and_marks_them_for_manual_review(isolated_clie
     assert data["fields"]["certificate_number"]["value"] == "MH-1234"
     assert data["fields"]["applicant_name"]["status"] == "needs_review"
     assert data["requirement_check"]["status"] == "not_evaluated"
-    assert data["missing_information"] == []
+    assert set(data["missing_information"]) == {"valid_up_to_date", "annual_income"}
 
 
 def test_scan_extracts_bilingual_sentence_fields_and_normalises_income(isolated_client):
@@ -101,6 +101,7 @@ def test_scan_extracts_bilingual_sentence_fields_and_normalises_income(isolated_
     assert fields["applicant_name"]["value"] == "Rohan Sanjay Patil"
     assert fields["certificate_number"]["value"] == "INC/2024/56789"
     assert fields["issue_date"]["value"] == "15/04/2024"
+    assert fields["valid_up_to_date"]["value"] == "14/04/2025"
     assert fields["issuing_authority"]["value"] == "Tahsildar, Karad"
     assert fields["annual_income"]["value"] == "240000"
     assert all(field["status"] == "needs_review" for field in fields.values())
@@ -121,6 +122,28 @@ def test_scan_extracts_marathi_honorific_and_income_digits():
 
     assert result["fields"]["applicant_name"]["value"] == "रोहन संजय पाटील"
     assert result["fields"]["annual_income"]["value"] == "240000"
+
+
+def test_bilingual_equivalent_values_are_not_reported_as_inconsistencies():
+    service = DocumentService(
+        ocr_service=StubOCRService(
+            "नाव: श्री. रोहन संजय पाटील / Name: Mr. Rohan Sanjay Patil. "
+            "जारी करणारा प्राधिकारी: तहसीलदार, कराड / Issuing Authority: Tahsildar, Karad."
+        )
+    )
+    result = service.scan_document(
+        certificate_type=CertificateType.INCOME,
+        filename="certificate.pdf",
+        content_type="application/pdf",
+        file_bytes=b"%PDF-1.7 sample",
+    )
+
+    assert result["fields"]["applicant_name"]["value"] == "Rohan Sanjay Patil"
+    assert result["fields"]["issuing_authority"]["value"] == "Tahsildar, Karad"
+    assert not any(
+        issue["field"] in {"applicant_name", "issuing_authority"}
+        for issue in result["possible_inconsistencies"]
+    )
 
 
 def test_scan_does_not_use_validity_date_as_issue_date():
@@ -155,7 +178,7 @@ def test_scan_reports_unreadable_fields_without_claiming_they_are_required(isola
 
     data = response.json()
     assert response.status_code == 200
-    assert len(data["missing_information"]) == 4
+    assert len(data["missing_information"]) == 6
     assert all(field["status"] == "not_detected" for field in data["fields"].values())
     assert data["requirement_check"]["status"] == "not_evaluated"
 
