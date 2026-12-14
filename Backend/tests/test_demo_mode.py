@@ -75,6 +75,45 @@ def test_demo_recommendations_use_latest_profile_without_persisting(isolated_cli
     assert _db(isolated_client).query(StudentProfile).count() == 0
 
 
+def test_demo_recommendations_accept_null_disability_percentage(isolated_client):
+    response = isolated_client.post(
+        "/api/demo/recommendations",
+        json={"full_name": "Guest Learner", "disability_percentage": None},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["student"]["disability_percentage"] is None
+
+
+def test_demo_recommendations_reject_empty_disability_percentage(isolated_client):
+    response = isolated_client.post(
+        "/api/demo/recommendations",
+        json={"full_name": "Guest Learner", "disability_percentage": ""},
+    )
+
+    assert response.status_code == 422
+
+
+def test_demo_recommendations_preserve_numeric_disability_percentage(isolated_client):
+    response = isolated_client.post(
+        "/api/demo/recommendations",
+        json={"full_name": "Guest Learner", "disability_percentage": 40},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["student"]["disability_percentage"] == 40
+
+
+def test_demo_recommendations_reject_invalid_disability_percentage(isolated_client):
+    for value in ("not-a-number", -1, 101):
+        response = isolated_client.post(
+            "/api/demo/recommendations",
+            json={"full_name": "Guest Learner", "disability_percentage": value},
+        )
+
+        assert response.status_code == 422
+
+
 def test_demo_eligibility_and_documents_are_read_only(isolated_client):
     scholarship = _add_scholarship(isolated_client)
     eligibility = isolated_client.get(f"/api/demo/scholarships/{scholarship.id}/eligibility")

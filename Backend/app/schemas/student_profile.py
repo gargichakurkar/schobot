@@ -20,7 +20,7 @@ class StudentProfileBase(BaseModel):
     category: str | None = None
     gender: str | None = None
     # Disability-related information
-    disability_percentage: float | None = None
+    disability_percentage: float | None = Field(default=None, ge=0, le=100)
     has_valid_disability_certificate: bool | None = None
     has_udid: bool | None = None
 
@@ -84,7 +84,7 @@ class StudentProfileUpdate(BaseModel):
     study_state: str | None = None
     category: str | None = None
     gender: str | None = None
-    disability_percentage: float | None = None
+    disability_percentage: float | None = Field(default=None, ge=0, le=100)
     has_valid_disability_certificate: bool | None = None
     has_udid: bool | None = None
     is_orphan: bool | None = None

@@ -9,9 +9,9 @@ import {
   saveAuthToken,
   saveStudentId,
   saveStudentProfile,
-} from "./data/profile";
+} from "./data/profile.js";
 
-export const apiBaseUrl = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+export const apiBaseUrl = (import.meta.env?.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 async function request(path, options = {}, timeoutMs = 30000) {
   const controller = new AbortController();
@@ -113,7 +113,7 @@ function booleanValue(val) {
   return null;
 }
 
-function profilePayload(profile) {
+export function profilePayload(profile) {
   return {
     full_name: profile.full_name,
     email: profile.email || null,
@@ -371,7 +371,7 @@ export function getRecommendations(studentId, profile = null) {
   if (isDemoMode()) {
     return request("/api/demo/recommendations", {
       method: "POST",
-      body: JSON.stringify(profile || loadStudentProfile()),
+      body: JSON.stringify(profilePayload(profile || loadStudentProfile())),
     });
   }
   return request(`/api/recommendations/${encodeURIComponent(studentId)}`);

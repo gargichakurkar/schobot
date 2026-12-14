@@ -44,7 +44,7 @@ class DemoProfileRequest(BaseModel):
     academic_score: float | None = None
     score_type: str | None = Field(default=None, max_length=40)
     annual_family_income: float | None = None
-    disability_percentage: float | None = None
+    disability_percentage: float | None = Field(default=None, ge=0, le=100)
     has_valid_disability_certificate: bool | None = None
     has_udid: bool | None = None
     is_orphan: bool | None = None
